@@ -29,6 +29,18 @@ jobs:
       - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E07 · ${{ matrix.scenario }} @ ${{ matrix.airflow }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pack task logs (artifact paths cannot contain ':' — Airflow run_ids do)
+        if: always()
+        run: |
+          # keep original names inside a tar.gz; upload-artifact@v4 rejects : " < > | * ? in paths
+          find results -type d -name airflow-task-logs -print0 | while IFS= read -r -d '' d; do
+            tar -czf "$d.tar.gz" -C "$(dirname "$d")" airflow-task-logs && rm -rf "$d"
+          done
+          # safety net: rename anything else that still has an invalid character
+          find results -depth -name '*[:"<>|*?]*' | while IFS= read -r f; do
+            mv "$f" "$(dirname "$f")/$(basename "$f" | tr ':"<>|*?' '_')"
+          done
+          find results -type f | head -50
       - uses: actions/upload-artifact@v4
         if: always()
         with:
