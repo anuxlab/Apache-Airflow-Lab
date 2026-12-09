@@ -2,7 +2,7 @@
 
 **A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning — executed entirely on free GitHub Actions runners.**
 
-> **Purpose.** This repository was built as a **portfolio and interview-preparation artefact** and, at the same time, as an open learning resource. It answers concrete engineering questions about workflow orchestration with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
+> **Purpose.** This repository was built as an open learning resource. It answers concrete engineering questions about workflow orchestration with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
 >
 > 📚 **Full documentation:** the project wiki — [Home](../../wiki) · [Results Overview](../../wiki/Results-Overview) · [Design Principles](../../wiki/Design-Principles) · [Resume and Interview Guide](../../wiki/Resume-and-Interview-Guide)
 
