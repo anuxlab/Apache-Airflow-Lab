@@ -1,0 +1,28 @@
+name: "04 · E05 DAG parse-time benchmark (intermediate)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      dag_counts: {description: "JSON list", default: '[10,100,500]'}
+permissions: {contents: read}
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        dags: ${{ fromJSON(inputs.dag_counts) }}
+        tasks: [5, 50]
+        style: [lean, toplevel_io]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ inputs.airflow_version }}", migrate: "false"}
+      - run: python -m harness.bench_parse --dags ${{ matrix.dags }} --tasks ${{ matrix.tasks }} --style ${{ matrix.style }}
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E05 · d${{ matrix.dags }} t${{ matrix.tasks }} ${{ matrix.style }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e05-d${{ matrix.dags }}-t${{ matrix.tasks }}-${{ matrix.style }}", path: results/}

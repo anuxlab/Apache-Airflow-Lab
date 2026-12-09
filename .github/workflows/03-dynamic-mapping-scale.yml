@@ -1,0 +1,33 @@
+name: "03 · E04 Dynamic mapping vs static loop (intermediate)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      map_sizes: {description: "JSON list of N", default: '[10,100,500]'}
+permissions: {contents: read}
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: ${{ fromJSON(inputs.map_sizes) }}
+        variant: [mapped, static]
+    env:
+      AIRLAB_MAP_N: ${{ matrix.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ inputs.airflow_version }}"}
+      - name: Run DAG
+        run: |
+          python -m harness.time_cmd --experiment e04_mapping --case "${{ matrix.variant }}-n${{ matrix.n }}" \
+            --repeat 2 --baseline --timeout 1800 --param n=${{ matrix.n }} --param variant=${{ matrix.variant }} \
+            -- python -m harness.run_dag_test --dag-id e04_${{ matrix.variant }}
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E04 · ${{ matrix.variant }} N=${{ matrix.n }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e04-${{ matrix.variant }}-n${{ matrix.n }}", path: results/}

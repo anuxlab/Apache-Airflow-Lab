@@ -1,0 +1,30 @@
+name: "01 · E02 DAG quality gates (beginner)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      python_versions: {description: "JSON list", default: '["3.11","3.12"]'}
+permissions: {contents: read}
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(inputs.python_versions) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ inputs.airflow_version }}", python-version: "${{ matrix.python }}"}
+      - name: pytest quality gates
+        run: python -m pytest tests/test_dag_quality.py -v --junitxml=results/junit-e02-py${{ matrix.python }}.xml
+      - name: Record gate timing
+        if: always()
+        run: python -m harness.time_cmd --experiment e02_quality_gate --case "py${{ matrix.python }}" --repeat 2 -- python -m pytest tests/test_dag_quality.py -q
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E02 · Py ${{ matrix.python }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e02-py${{ matrix.python }}", path: results/}

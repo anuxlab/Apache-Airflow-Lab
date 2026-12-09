@@ -1,0 +1,31 @@
+name: "07 · E08 Resilience patterns (advanced)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_versions: {description: "JSON list", default: '["3.1.8","3.4.0"]'}
+permissions: {contents: read}
+jobs:
+  resilience:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        airflow: ${{ fromJSON(inputs.airflow_versions) }}
+    env:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ matrix.airflow }}"}
+      - run: |
+          python -m harness.bench_executor resilience --experiment e08_resilience --case "af${{ matrix.airflow }}" \
+            --dag-id e08_resilience --timeout 600 \
+            --expect flaky=success --expect always_fail=failed --expect downstream=upstream_failed \
+            --expect path_a=success --expect path_b=skipped --expect join=success --expect cleanup=success
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E08 · ${{ matrix.airflow }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e08-af${{ matrix.airflow }}", path: results/}

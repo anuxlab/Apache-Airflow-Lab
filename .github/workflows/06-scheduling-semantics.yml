@@ -1,0 +1,28 @@
+name: "06 · E07 Catchup + asset-driven scheduling (advanced)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_versions: {description: "JSON list (compare semantics across versions)", default: '["3.1.8","3.4.0"]'}
+permissions: {contents: read}
+jobs:
+  semantics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        airflow: ${{ fromJSON(inputs.airflow_versions) }}
+        scenario: [catchup, asset]
+    env:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ matrix.airflow }}"}
+      - run: python -m harness.bench_executor ${{ matrix.scenario }} --experiment e07_${{ matrix.scenario }} --case "af${{ matrix.airflow }}-${{ matrix.scenario }}" --timeout 600
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E07 · ${{ matrix.scenario }} @ ${{ matrix.airflow }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e07-${{ matrix.scenario }}-af${{ matrix.airflow }}", path: results/}

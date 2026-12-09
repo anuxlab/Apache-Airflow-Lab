@@ -1,0 +1,40 @@
+name: "09 · E10 Research: scheduler tuning vs per-hop latency"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      hops: {description: "Chain length K", default: "20"}
+permissions: {contents: read}
+jobs:
+  latency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        idle_sleep: ["0.1", "1", "5"]
+        executor: [LocalExecutor]
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: airflow, POSTGRES_PASSWORD: airflow, POSTGRES_DB: airflow}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U airflow" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AIRFLOW__CORE__EXECUTOR: ${{ matrix.executor }}
+      AIRFLOW__SCHEDULER__SCHEDULER_IDLE_SLEEP_TIME: ${{ matrix.idle_sleep }}
+      AIRLAB_CHAIN_K: ${{ inputs.hops }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ inputs.airflow_version }}", extras: postgres, db-backend: postgres}
+      - run: |
+          python -m harness.bench_executor chain --experiment e10_latency --case "${{ matrix.executor }}-idle${{ matrix.idle_sleep }}" \
+            --dag-id e10_chain_latency --tasks ${{ inputs.hops }} --param idle_sleep=${{ matrix.idle_sleep }}
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E10 · idle ${{ matrix.idle_sleep }}s" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e10-${{ matrix.executor }}-idle${{ matrix.idle_sleep }}", path: results/}

@@ -1,0 +1,48 @@
+name: "02 · E03 ETL + quality gate + idempotency (intermediate)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      python_version: {description: "Python", default: "3.11"}
+permissions: {contents: read}
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ inputs.python_version }}"}
+      - run: pip install pytest && PYTHONPATH=. pytest tests/test_etl_units.py -v
+  etl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: small-clean,  rows: 1000,   dirty: 0.02, expect: pass}
+          - {name: medium-clean, rows: 20000,  dirty: 0.02, expect: pass}
+          - {name: large-clean,  rows: 100000, dirty: 0.02, expect: pass}
+          - {name: gate-trips,   rows: 1000,   dirty: 0.50, expect: fail}
+    env:
+      AIRLAB_ETL_ROWS: ${{ matrix.rows }}
+      AIRLAB_ETL_DIRTY: ${{ matrix.dirty }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ inputs.airflow_version }}", python-version: "${{ inputs.python_version }}"}
+      - name: Run ETL twice (idempotency) — expectation ${{ matrix.expect }}
+        run: |
+          EXTRA=""; [ "${{ matrix.expect }}" = "fail" ] && EXTRA="--expect-fail"
+          python -m harness.time_cmd --experiment e03_etl --case "${{ matrix.name }}" --repeat 2 --baseline $EXTRA \
+            --param rows=${{ matrix.rows }} --param dirty=${{ matrix.dirty }} \
+            -- python -m harness.run_dag_test --dag-id e03_etl_orders --logical-date 2025-01-01
+      - name: Verify warehouse state (no duplicates, expected row count)
+        if: matrix.expect == 'pass'
+        run: python -m harness.verify_etl --rows ${{ matrix.rows }} --dirty ${{ matrix.dirty }} --case "${{ matrix.name }}"
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E03 · ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e03-${{ matrix.name }}", path: results/}

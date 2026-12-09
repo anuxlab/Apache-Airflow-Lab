@@ -1,0 +1,61 @@
+name: setup-airflow
+description: Install Airflow with official constraints, export lab env vars, optionally migrate the metadata DB.
+inputs:
+  airflow-version: {description: "e.g. 3.4.0", required: true}
+  python-version: {description: "Python version", default: "3.11"}
+  extras: {description: "Airflow extras, comma separated (postgres,celery)", default: ""}
+  extra-packages: {description: "Extra pip packages (installed WITHOUT constraints)", default: "pytest"}
+  db-backend: {description: "sqlite | postgres (postgres expects the service container on localhost:5432)", default: "sqlite"}
+  migrate: {description: "Run airflow db migrate", default: "true"}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: pip-af${{ inputs.airflow-version }}-py${{ inputs.python-version }}-${{ inputs.extras }}
+    - name: Install Airflow (constraints)
+      shell: bash
+      run: |
+        set -euo pipefail
+        V="${{ inputs.airflow-version }}"; PY="${{ inputs.python-version }}"; X="${{ inputs.extras }}"
+        SPEC="apache-airflow"; [ -n "$X" ] && SPEC="apache-airflow[$X]"
+        URL="https://raw.githubusercontent.com/apache/airflow/constraints-${V}/constraints-${PY}.txt"
+        python -m pip install --upgrade pip
+        pip install "${SPEC}==${V}" --constraint "$URL"
+        # extra tooling is installed separately so it cannot disturb the constrained set
+        pip install "apache-airflow==${V}" ${{ inputs.extra-packages }}
+        pip check || echo "::warning::pip check reported conflicts"
+    - name: Export lab environment
+      shell: bash
+      run: |
+        set -euo pipefail
+        AH="$RUNNER_TEMP/airflow"; mkdir -p "$AH" "$RUNNER_TEMP/airlab-data" "$GITHUB_WORKSPACE/results"
+        if [ "${{ inputs.db-backend }}" = "postgres" ]; then
+          CONN="postgresql+psycopg2://airflow:airflow@localhost:5432/airflow"
+        else
+          CONN="sqlite:///$AH/airflow.db"
+        fi
+        cat > "$RUNNER_TEMP/airlab.env" <<ENVEOF
+        AIRFLOW_HOME=$AH
+        AIRFLOW__CORE__LOAD_EXAMPLES=False
+        AIRFLOW__CORE__DAGS_FOLDER=$GITHUB_WORKSPACE/dags
+        AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=$CONN
+        AIRFLOW__API_AUTH__JWT_SECRET=airlab-ci-only-not-a-secret
+        AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS=True
+        AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL=5
+        AIRFLOW__DAG_PROCESSOR__MIN_FILE_PROCESS_INTERVAL=5
+        AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL=5
+        AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL=5
+        PYTHONPATH=$GITHUB_WORKSPACE
+        AIRLAB_RESULTS_DIR=$GITHUB_WORKSPACE/results
+        AIRLAB_DATA_DIR=$RUNNER_TEMP/airlab-data
+        ENVEOF
+        sed -i 's/^[[:space:]]*//' "$RUNNER_TEMP/airlab.env"
+        cat "$RUNNER_TEMP/airlab.env" >> "$GITHUB_ENV"
+        set -a; source "$RUNNER_TEMP/airlab.env"; set +a
+        if [ "${{ inputs.migrate }}" = "true" ]; then airflow db migrate; fi
+        airflow version

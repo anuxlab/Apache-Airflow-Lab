@@ -1,0 +1,58 @@
+name: "08 · E09 CeleryExecutor topology (advanced)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      tasks: {description: "Number of sleep tasks", default: "48"}
+      sleep_seconds: {description: "Seconds each task sleeps", default: "5"}
+permissions: {contents: read}
+jobs:
+  celery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: 1w-x4, workers: 1, conc: 4}
+          - {name: 2w-x2, workers: 2, conc: 2}
+          - {name: 4w-x1, workers: 4, conc: 1}
+          - {name: 2w-x8, workers: 2, conc: 8}
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: airflow, POSTGRES_PASSWORD: airflow, POSTGRES_DB: airflow}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U airflow" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AIRFLOW__CORE__EXECUTOR: airflow.providers.celery.executors.celery_executor.CeleryExecutor
+      AIRFLOW__CELERY__BROKER_URL: redis://localhost:6379/0
+      AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:airflow@localhost:5432/airflow
+      AIRFLOW__CORE__PARALLELISM: "64"
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "64"
+      AIRLAB_PAR_TASKS: ${{ inputs.tasks }}
+      AIRLAB_PAR_SLEEP: ${{ inputs.sleep_seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with: {airflow-version: "${{ inputs.airflow_version }}", extras: "postgres,celery", db-backend: postgres}
+      - name: Run Celery scenario
+        run: |
+          SLOTS=$(( ${{ matrix.workers }} * ${{ matrix.conc }} ))
+          export AIRLAB_PAR_PARALLELISM=$SLOTS
+          python -m harness.bench_executor parallel --experiment e09_celery --case "${{ matrix.name }}" \
+            --dag-id e06_parallel_sleep --tasks ${{ inputs.tasks }} --sleep ${{ inputs.sleep_seconds }} \
+            --parallelism $SLOTS --celery-workers ${{ matrix.workers }} --celery-concurrency ${{ matrix.conc }} \
+            --param workers=${{ matrix.workers }} --param concurrency=${{ matrix.conc }}
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E09 · ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e09-${{ matrix.name }}", path: results/}

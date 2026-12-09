@@ -1,0 +1,51 @@
+name: "05 · E06 LocalExecutor parallelism x metadata DB (advanced)"
+on:
+  workflow_dispatch:
+    inputs:
+      airflow_version: {description: "Airflow version", default: "3.4.0"}
+      tasks: {description: "Number of sleep tasks", default: "64"}
+      sleep_seconds: {description: "Seconds each task sleeps", default: "5"}
+permissions: {contents: read}
+jobs:
+  parallelism:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # sqlite + multi-process executor may lock: treat as a *finding*, not a pipeline failure
+    continue-on-error: ${{ matrix.db == 'sqlite' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+        parallelism: [4, 16, 32]
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: airflow, POSTGRES_PASSWORD: airflow, POSTGRES_DB: airflow}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U airflow" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: ${{ matrix.parallelism }}
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: ${{ matrix.parallelism }}
+      AIRLAB_PAR_TASKS: ${{ inputs.tasks }}
+      AIRLAB_PAR_SLEEP: ${{ inputs.sleep_seconds }}
+      AIRLAB_PAR_PARALLELISM: ${{ matrix.parallelism }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-airflow
+        with:
+          airflow-version: "${{ inputs.airflow_version }}"
+          extras: postgres
+          db-backend: ${{ matrix.db }}
+      - name: Run parallel scenario
+        run: |
+          python -m harness.bench_executor parallel --experiment e06_parallel --case "${{ matrix.db }}-p${{ matrix.parallelism }}" \
+            --dag-id e06_parallel_sleep --tasks ${{ inputs.tasks }} --sleep ${{ inputs.sleep_seconds }} \
+            --parallelism ${{ matrix.parallelism }} --param db=${{ matrix.db }}
+      - name: Draft report
+        if: always()
+        run: python -m harness.aggregate results --title "E06 · ${{ matrix.db }} P=${{ matrix.parallelism }}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-e06-${{ matrix.db }}-p${{ matrix.parallelism }}", path: results/}
