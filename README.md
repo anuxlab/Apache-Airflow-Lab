@@ -1,4 +1,4 @@
-# Airflow Lab — benchmarks & design principles on GitHub Free Actions
+# Airflow Lab — Benchmarks & Design principles
 
 10 experiments (beginner → research) for **Apache Airflow**, each in its own manual (`workflow_dispatch`)
 workflow with matrix parallelism. Every run writes JSON results, a Markdown **job summary draft**, and an artifact.
