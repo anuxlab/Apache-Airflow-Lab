@@ -1,0 +1,13 @@
+experiment,case,airflow,python,dags_loaded,dags_per_sec,import_errors,load_seconds_first,load_seconds_max,load_seconds_median,loader,tasks_per_sec,total_tasks
+e05_parse,d10-t5-lean,3.4.0,3.11.18,10,713.9,0,0.081,0.081,0.014,dagbag,3569.5,50
+e05_parse,d10-t5-toplevel_io,3.4.0,3.11.18,10,47.255,0,0.269,0.269,0.212,dagbag,236.3,50
+e05_parse,d10-t50-lean,3.4.0,3.11.18,10,175.8,0,0.170,0.170,0.057,dagbag,8788.5,500
+e05_parse,d10-t50-toplevel_io,3.4.0,3.11.18,10,36.369,0,0.347,0.347,0.275,dagbag,1818.5,500
+e05_parse,d100-t5-lean,3.4.0,3.11.18,100,943.1,0,0.204,0.204,0.106,dagbag,4715.4,500
+e05_parse,d100-t5-toplevel_io,3.4.0,3.11.18,100,45.950,0,2.235,2.235,2.176,dagbag,229.7,500
+e05_parse,d100-t50-lean,3.4.0,3.11.18,100,195.8,0,0.465,0.535,0.511,dagbag,9788.3,5000
+e05_parse,d100-t50-toplevel_io,3.4.0,3.11.18,100,36.556,0,2.715,2.767,2.736,dagbag,1827.8,5000
+e05_parse,d500-t5-lean,3.4.0,3.11.18,500,834.5,0,0.599,0.634,0.599,dagbag,4172.5,2500
+e05_parse,d500-t5-toplevel_io,3.4.0,3.11.18,500,46.992,0,10.640,10.655,10.640,dagbag,235.0,2500
+e05_parse,d500-t50-lean,3.4.0,3.11.18,500,238.8,0,2.076,2.615,2.094,dagbag,11939.6,25000
+e05_parse,d500-t50-toplevel_io,3.4.0,3.11.18,500,38.750,0,12.849,13.127,12.903,dagbag,1937.5,25000

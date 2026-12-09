@@ -1,0 +1,33 @@
+{
+  "experiment": "e05_parse",
+  "case": "d100-t5-toplevel_io",
+  "status": "ok",
+  "metrics": {
+    "load_seconds_first": 2.235242176,
+    "load_seconds_median": 2.1762921549999987,
+    "load_seconds_max": 2.235242176,
+    "dags_loaded": 100,
+    "import_errors": 0,
+    "total_tasks": 500,
+    "dags_per_sec": 45.94971303381832,
+    "tasks_per_sec": 229.7485651690916,
+    "loader": "dagbag"
+  },
+  "params": {
+    "dags": 100,
+    "tasks": 5,
+    "style": "toplevel_io"
+  },
+  "env": {
+    "airflow": "3.4.0",
+    "python": "3.11.18",
+    "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.43",
+    "cpu_count": 4,
+    "github_workflow": "04 \u00b7 E05 DAG parse-time benchmark (intermediate)",
+    "github_run_id": "48412386317",
+    "github_run_attempt": "1",
+    "runner_os": "Linux",
+    "executor": null
+  },
+  "timestamp": "2026-12-09T21:45:59.425122+00:00"
+}
