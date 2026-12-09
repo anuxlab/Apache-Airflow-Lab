@@ -1,0 +1,34 @@
+{
+  "experiment": "e04_mapping",
+  "case": "static-n100",
+  "status": "ok",
+  "metrics": {
+    "wall_seconds_min": 17.12723350500005,
+    "wall_seconds_median": 17.343015273500043,
+    "wall_seconds_max": 17.558797042000037,
+    "runs": 2,
+    "return_codes": [
+      0,
+      0
+    ],
+    "expected_failure": false,
+    "cli_startup_seconds": 1.0510716070000399,
+    "net_seconds_median": 16.291943666500003
+  },
+  "params": {
+    "n": "100",
+    "variant": "static"
+  },
+  "env": {
+    "airflow": "3.4.0",
+    "python": "3.11.18",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "cpu_count": 4,
+    "github_workflow": "03 \u00b7 E04 Dynamic mapping vs static loop (intermediate)",
+    "github_run_id": "48412362404",
+    "github_run_attempt": "1",
+    "runner_os": "Linux",
+    "executor": null
+  },
+  "timestamp": "2026-12-09T21:44:57.690504+00:00"
+}

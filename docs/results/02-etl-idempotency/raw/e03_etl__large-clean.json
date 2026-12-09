@@ -1,0 +1,34 @@
+{
+  "experiment": "e03_etl",
+  "case": "large-clean",
+  "status": "ok",
+  "metrics": {
+    "wall_seconds_min": 10.185911288,
+    "wall_seconds_median": 10.316273144,
+    "wall_seconds_max": 10.446635,
+    "runs": 2,
+    "return_codes": [
+      0,
+      0
+    ],
+    "expected_failure": false,
+    "cli_startup_seconds": 0.9774383360000058,
+    "net_seconds_median": 9.338834807999994
+  },
+  "params": {
+    "rows": "100000",
+    "dirty": "0.02"
+  },
+  "env": {
+    "airflow": "3.4.0",
+    "python": "3.11.18",
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43",
+    "cpu_count": 4,
+    "github_workflow": "02 \u00b7 E03 ETL + quality gate + idempotency (intermediate)",
+    "github_run_id": "48412334746",
+    "github_run_attempt": "1",
+    "runner_os": "Linux",
+    "executor": null
+  },
+  "timestamp": "2026-12-09T21:44:34.312903+00:00"
+}

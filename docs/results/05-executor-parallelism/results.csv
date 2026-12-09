@@ -1,0 +1,7 @@
+experiment,case,airflow,python,dagrun_seconds,efficiency,ideal_seconds,overhead_per_task_seconds,peak_concurrency,run_state,tasks_success,tasks_total,wall_seconds
+e06_parallel,postgres-p16,3.4.0,3.11.18,42.036,0.476,20.000,1.413,16,success,64,64,47.192
+e06_parallel,postgres-p32,3.4.0,3.11.18,27.742,0.360,10.000,3.986,32,success,64,64,33.605
+e06_parallel,postgres-p4,3.4.0,3.11.18,127.1,0.630,80.000,0.416,4,success,64,64,132.6
+e06_parallel,sqlite-p16,3.4.0,3.11.18,33.817,0.591,20.000,1.718,16,success,64,64,40.515
+e06_parallel,sqlite-p32,3.4.0,3.11.18,26.507,0.377,10.000,3.584,32,success,64,64,32.863
+e06_parallel,sqlite-p4,3.4.0,3.11.18,122.7,0.652,80.000,0.514,4,success,64,64,129.2

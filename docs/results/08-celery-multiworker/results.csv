@@ -1,0 +1,5 @@
+experiment,case,airflow,python,dagrun_seconds,efficiency,ideal_seconds,overhead_per_task_seconds,peak_concurrency,run_state,tasks_success,tasks_total,wall_seconds
+e09_celery,1w-x4,3.4.0,3.11.18,82.484,0.727,60.000,0.642,4,success,48,48,89.384
+e09_celery,2w-x2,3.4.0,3.11.18,89.204,0.673,60.000,0.698,4,success,48,48,96.411
+e09_celery,2w-x8,3.4.0,3.11.18,30.528,0.491,15.000,2.425,16,success,48,48,37.225
+e09_celery,4w-x1,3.4.0,3.11.18,83.491,0.719,60.000,0.697,4,success,48,48,90.311
