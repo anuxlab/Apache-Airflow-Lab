@@ -1,6 +1,6 @@
 # Apache Airflow Lab
 
-**A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning **
+**A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning**
 
 > **Purpose.** This repository was built as an open learning resource. It answers concrete engineering questions about workflow orchestration with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
 >
