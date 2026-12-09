@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       airflow_versions: {description: "JSON list", default: '["3.1.8","3.4.0"]'}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   resilience:
@@ -17,15 +18,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-airflow
-        with: {airflow-version: "${{ matrix.airflow }}"}
-      - run: |
+        with:
+          airflow-version: "${{ matrix.airflow }}"
+      - name: Run resilience scenario
+        run: |
           python -m harness.bench_executor resilience --experiment e08_resilience --case "af${{ matrix.airflow }}" \
-            --dag-id e08_resilience --timeout 600 \
+            --dag-id e08_resilience --timeout 300 \
             --expect flaky=success --expect always_fail=failed --expect downstream=upstream_failed \
             --expect path_a=success --expect path_b=skipped --expect join=success --expect cleanup=success
-      - name: Draft report
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E08 · ${{ matrix.airflow }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e08-af${{ matrix.airflow }}", path: results/}
+        with:
+          name: "results-e08-af${{ matrix.airflow }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [resilience]
+    if: ${{ needs.resilience.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e08-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 07-resilience
+          prefixes: "e08"
+          title: "E08 — Resilience patterns"

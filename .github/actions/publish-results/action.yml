@@ -1,0 +1,34 @@
+name: publish-results
+description: Build docs/results/<name>/ from downloaded artifacts and commit it (successful cells only).
+inputs:
+  name: {description: "Folder name under docs/results (e.g. 05-executor-parallelism)", required: true}
+  title: {description: "Report title", required: true}
+  prefixes: {description: "Space separated experiment prefixes (e.g. 'e00 e01')", required: true}
+  collected: {description: "Dir with downloaded artifacts", default: collected}
+runs:
+  using: composite
+  steps:
+    - name: Build summary from successful results
+      shell: bash
+      env: {PYTHONPATH: "${{ github.workspace }}", PYTHONUNBUFFERED: "1"}
+      run: |
+        set -euo pipefail
+        echo "::group::collected files"; find "${{ inputs.collected }}" -maxdepth 3 -type f | sort | head -80; echo "::endgroup::"
+        ARGS=""; for p in ${{ inputs.prefixes }}; do ARGS="$ARGS --prefix $p"; done
+        python3 -m harness.publish_results --collected "${{ inputs.collected }}" --out "docs/results/${{ inputs.name }}" --title "${{ inputs.title }}" $ARGS
+        if [ -f "docs/results/${{ inputs.name }}/SUMMARY.md" ]; then cat "docs/results/${{ inputs.name }}/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"; fi
+    - name: Commit results (only if something was published)
+      shell: bash
+      run: |
+        set -uo pipefail
+        git config user.name "airlab-bot"; git config user.email "airlab-bot@users.noreply.github.com"
+        git add "docs/results/${{ inputs.name }}"
+        if git diff --cached --quiet; then echo "Nothing to commit (no successful results or unchanged)."; exit 0; fi
+        git commit -m "results(${{ inputs.name }}): add successful benchmark summary [skip ci]"
+        BR="${GITHUB_REF_NAME}"
+        for i in 1 2 3 4 5; do
+          git pull --rebase origin "$BR" && git push origin "HEAD:$BR" && { echo "pushed on attempt $i"; exit 0; }
+          sleep $((RANDOM % 8 + 3))
+        done
+        echo "::warning::Could not push results (protected branch?). Summary remains in the job summary and artifacts."
+        exit 0

@@ -1,4 +1,6 @@
 """E02 (beginner): a DAG that satisfies the team's quality policy (see tests/)."""
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 from datetime import datetime, timedelta, timezone
 
 from airlab.compat import dag, task
@@ -26,4 +28,4 @@ def e02_quality_target():
     b(a())
 
 
-e02_quality_target()
+dag_e02_quality_target = e02_quality_target()

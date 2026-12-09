@@ -4,6 +4,8 @@ branch -> path_a / path_b(skipped) -> join (none_failed_min_one_success) | clean
 Expected: flaky=success always_fail=failed downstream=upstream_failed path_a=success
           path_b=skipped join=success cleanup=success ; DagRun=failed
 """
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -71,4 +73,4 @@ def e08_resilience():
     [f, af] >> cleanup()
 
 
-e08_resilience()
+dag_e08_resilience = e08_resilience()

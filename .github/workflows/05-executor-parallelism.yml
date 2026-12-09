@@ -5,12 +5,13 @@ on:
       airflow_version: {description: "Airflow version", default: "3.4.0"}
       tasks: {description: "Number of sleep tasks", default: "64"}
       sleep_seconds: {description: "Seconds each task sleeps", default: "5"}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   parallelism:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # sqlite + multi-process executor may lock: treat as a *finding*, not a pipeline failure
+    # sqlite + multi-process executor may lock: a failure there is a *finding*, not a pipeline failure
     continue-on-error: ${{ matrix.db == 'sqlite' }}
     strategy:
       fail-fast: false
@@ -43,9 +44,32 @@ jobs:
           python -m harness.bench_executor parallel --experiment e06_parallel --case "${{ matrix.db }}-p${{ matrix.parallelism }}" \
             --dag-id e06_parallel_sleep --tasks ${{ inputs.tasks }} --sleep ${{ inputs.sleep_seconds }} \
             --parallelism ${{ matrix.parallelism }} --param db=${{ matrix.db }}
-      - name: Draft report
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E06 · ${{ matrix.db }} P=${{ matrix.parallelism }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e06-${{ matrix.db }}-p${{ matrix.parallelism }}", path: results/}
+        with:
+          name: "results-e06-${{ matrix.db }}-p${{ matrix.parallelism }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [parallelism]
+    if: ${{ needs.parallelism.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e06-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 05-executor-parallelism
+          prefixes: "e06"
+          title: "E06 — LocalExecutor parallelism × metadata DB"

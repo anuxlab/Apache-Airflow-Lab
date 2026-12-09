@@ -4,10 +4,12 @@ on:
     inputs:
       airflow_version: {description: "Airflow version", default: "3.4.0"}
       python_version: {description: "Python", default: "3.11"}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,19 +32,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-airflow
-        with: {airflow-version: "${{ inputs.airflow_version }}", python-version: "${{ inputs.python_version }}"}
+        with:
+          airflow-version: "${{ inputs.airflow_version }}"
+          python-version: "${{ inputs.python_version }}"
       - name: Run ETL twice (idempotency) — expectation ${{ matrix.expect }}
         run: |
-          EXTRA=""; [ "${{ matrix.expect }}" = "fail" ] && EXTRA="--expect-fail"
+          # gate-trips must fail with exit code 1 = "DagRun failed" (NOT 3/4/5 = could not load/run the DAG)
+          EXTRA=""; [ "${{ matrix.expect }}" = "fail" ] && EXTRA="--expect-fail --expect-rc 1"
           python -m harness.time_cmd --experiment e03_etl --case "${{ matrix.name }}" --repeat 2 --baseline $EXTRA \
             --param rows=${{ matrix.rows }} --param dirty=${{ matrix.dirty }} \
             -- python -m harness.run_dag_test --dag-id e03_etl_orders --logical-date 2025-01-01
-      - name: Verify warehouse state (no duplicates, expected row count)
-        if: matrix.expect == 'pass'
-        run: python -m harness.verify_etl --rows ${{ matrix.rows }} --dirty ${{ matrix.dirty }} --case "${{ matrix.name }}"
-      - name: Draft report
+      - name: Verify warehouse state
+        run: |
+          if [ "${{ matrix.expect }}" = "pass" ]; then
+            python -m harness.verify_etl --rows ${{ matrix.rows }} --dirty ${{ matrix.dirty }} --case "${{ matrix.name }}"
+          else
+            python -m harness.verify_etl --rows ${{ matrix.rows }} --dirty ${{ matrix.dirty }} --case "${{ matrix.name }}-nothing-loaded" --expect-empty
+          fi
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E03 · ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e03-${{ matrix.name }}", path: results/}
+        with:
+          name: "results-e03-${{ matrix.name }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [unit, etl]
+    if: ${{ needs.unit.result == 'success' && needs.etl.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e03-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 02-etl-idempotency
+          prefixes: "e03"
+          title: "E03 — ETL, quality gate, idempotency"

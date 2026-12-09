@@ -26,7 +26,11 @@ Locally: `./scripts/local_quickstart.sh 3.4.0 3.11`.
 `airlab/` shared lib (compat, bench schema, ETL, DAG factory) · `dags/` experiment DAGs · `harness/` runners ·
 `tests/` pytest gates · `.github/actions/setup-airflow` reusable install action · `.github/workflows/` experiments.
 
-## Status / honesty note
-Workflows were authored and statically checked (YAML parse, Python compile, ETL unit tests) but **not executed against a live
-Airflow install** (authoring sandbox had no network). Expect to fix small CLI/version differences on first run; failures
-upload logs as artifacts. See wiki page *Risks & Limitations*.
+## Debugging & results
+* Every job: **airlab diagnostics** log group → timestamped logs + heartbeats → job-summary draft → artifact (`results/`, incl. service & task logs). Failures add a **🔎 Debug dump**.
+* Each experiment workflow commits **successful** results to `docs/results/<workflow>/` (`commit_results` input, default on). Workflow `99` produces `final_results.zip`.
+* See the wiki page *Troubleshooting and Run 1 Lessons*.
+
+## Status
+Run 1 (first execution on GitHub) failed for 7 harness defects, now fixed — details in the wiki and in `final_results.zip`.
+The fixes were validated offline (stub Airflow, real Run 1 results); a live **Run 2** is the real confirmation.

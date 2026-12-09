@@ -1,5 +1,7 @@
 """E10 (research): chain of K no-op Python tasks. total_time/K ~ scheduling latency per hop
 (scheduler loop + executor queue + task process start). Env: AIRLAB_CHAIN_K."""
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 import os
 from datetime import datetime, timezone
 
@@ -23,4 +25,4 @@ def e10_chain_latency():
         prev = t
 
 
-e10_chain_latency()
+dag_e10_chain_latency = e10_chain_latency()

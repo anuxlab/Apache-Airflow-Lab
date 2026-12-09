@@ -4,6 +4,8 @@ Both compute sum(i*i for i in range(N)). N comes from AIRLAB_MAP_N.
 Hypothesis: mapped keeps the DAG file tiny/constant to parse; static makes parse cost and
 serialized-DAG size grow with N, but N is fixed at parse time.
 """
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 import os
 from datetime import datetime, timezone
 
@@ -43,5 +45,5 @@ def e04_static():
     _total(outs)
 
 
-e04_mapped()
-e04_static()
+dag_e04_mapped = e04_mapped()
+dag_e04_static = e04_static()

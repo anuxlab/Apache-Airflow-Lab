@@ -1,37 +1,51 @@
-name: "99 · Aggregate benchmark report"
+name: "99 · Aggregate report + final_results.zip"
 on:
   workflow_dispatch:
     inputs:
-      commit_report: {description: "Commit docs/results/LATEST.md to the repo", type: boolean, default: false}
+      commit_report: {description: "Commit docs/results/LATEST.md (successful cells only) to the repo", type: boolean, default: true}
 permissions:
   actions: read
   contents: write
 jobs:
   report:
     runs-on: ubuntu-latest
-    env: {GH_TOKEN: "${{ github.token }}"}
+    env: {GH_TOKEN: "${{ github.token }}", PYTHONPATH: "${{ github.workspace }}", PYTHONUNBUFFERED: "1"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Download latest successful artifacts of every experiment workflow
+      - name: Download artifacts of the latest finished run of every experiment workflow
         run: |
           mkdir -p agg
           for wf in 00-env-smoke 01-dag-quality 02-etl-idempotency 03-dynamic-mapping-scale 04-parse-benchmark \
                     05-executor-parallelism 06-scheduling-semantics 07-resilience 08-celery-multiworker 09-research-scheduler-latency; do
             id=$(gh run list --workflow "$wf.yml" --limit 20 --json databaseId,conclusion -q '[.[]|select(.conclusion=="success" or .conclusion=="failure")][0].databaseId' || true)
-            [ -z "$id" ] && { echo "no run for $wf"; continue; }
-            gh run download "$id" -D "agg/$wf" --pattern 'results-*' || echo "no artifacts for $wf"
+            if [ -z "${id:-}" ]; then echo "::warning::no finished run for $wf"; continue; fi
+            echo "$wf -> run $id"
+            gh run download "$id" -D "agg/$wf" --pattern 'results-*' || echo "::warning::no artifacts for $wf (run $id)"
           done
-      - name: Build report
+          echo "::group::downloaded files"; find agg -type f | sort | head -300; echo "::endgroup::"
+      - name: Build consolidated report + final_results.zip
         run: |
-          mkdir -p docs/results
-          python -m harness.aggregate agg --title "Airflow Lab — consolidated benchmark report ($(date -u +%F))" --csv docs/results/all.csv > docs/results/LATEST.md
-          cat docs/results/LATEST.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p docs/results final_results
+          python -m harness.aggregate agg --title "Airflow Lab — consolidated benchmark report ($(date -u +%F))" --csv final_results/all_results.csv > final_results/REPORT_ALL_CELLS.md
+          python -m harness.aggregate agg --only-ok --title "Airflow Lab — successful cells ($(date -u +%F))" --csv docs/results/all.csv > docs/results/LATEST.md
+          cp -r agg final_results/raw_artifacts
+          cp docs/results/LATEST.md final_results/REPORT_SUCCESSFUL_ONLY.md
+          # per-experiment SUMMARY.md files already committed by each workflow (if any)
+          [ -d docs/results ] && cp -r docs/results final_results/committed_summaries || true
+          (cd final_results && zip -qr ../final_results.zip .)
+          ls -la final_results.zip
+          cat final_results/REPORT_ALL_CELLS.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        with: {name: consolidated-report, path: docs/results/}
-      - name: Commit report
+        with: {name: final_results, path: final_results.zip, retention-days: 90}
+      - name: Commit successful-only report
         if: inputs.commit_report
         run: |
           git config user.name "airlab-bot"; git config user.email "airlab-bot@users.noreply.github.com"
-          git add docs/results; git commit -m "docs: update benchmark report" || exit 0; git push
+          if ! grep -q "| ✅ ok" docs/results/LATEST.md; then echo "No successful cell yet; nothing to commit."; exit 0; fi
+          git add docs/results/LATEST.md docs/results/all.csv
+          git diff --cached --quiet && { echo "unchanged"; exit 0; }
+          git commit -m "results: consolidated report (successful cells only) [skip ci]"
+          for i in 1 2 3 4 5; do git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && exit 0; sleep $((RANDOM % 8 + 3)); done
+          echo "::warning::could not push report"

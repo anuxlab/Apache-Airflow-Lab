@@ -3,6 +3,8 @@
 Observe-and-document experiment: logical_date / data-interval semantics differ between
 Airflow 2.x and 3.x, so we RECORD behaviour (runs created, logical dates) rather than assert a count.
 """
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +53,6 @@ def e07_asset_consumer():
     consume()
 
 
-e07_catchup_demo()
-e07_asset_producer()
-e07_asset_consumer()
+dag_e07_catchup_demo = e07_catchup_demo()
+dag_e07_asset_producer = e07_asset_producer()
+dag_e07_asset_consumer = e07_asset_consumer()

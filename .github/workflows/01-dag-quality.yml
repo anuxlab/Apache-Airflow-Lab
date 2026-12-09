@@ -4,6 +4,7 @@ on:
     inputs:
       airflow_version: {description: "Airflow version", default: "3.4.0"}
       python_versions: {description: "JSON list", default: '["3.11","3.12"]'}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   quality:
@@ -16,15 +17,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-airflow
-        with: {airflow-version: "${{ inputs.airflow_version }}", python-version: "${{ matrix.python }}"}
-      - name: pytest quality gates
-        run: python -m pytest tests/test_dag_quality.py -v --junitxml=results/junit-e02-py${{ matrix.python }}.xml
-      - name: Record gate timing
-        if: always()
-        run: python -m harness.time_cmd --experiment e02_quality_gate --case "py${{ matrix.python }}" --repeat 2 -- python -m pytest tests/test_dag_quality.py -q
-      - name: Draft report
+        with:
+          airflow-version: "${{ inputs.airflow_version }}"
+          python-version: "${{ matrix.python }}"
+      - name: pytest quality gates (x2 for timing)
+        run: python -m harness.time_cmd --experiment e02_quality_gate --case "py${{ matrix.python }}" --repeat 2 -- python -m pytest tests/test_dag_quality.py -v -s -p no:cacheprovider --junitxml=results/junit-e02-py${{ matrix.python }}.xml
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E02 · Py ${{ matrix.python }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e02-py${{ matrix.python }}", path: results/}
+        with:
+          name: "results-e02-py${{ matrix.python }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [quality]
+    if: ${{ needs.quality.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e02-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 01-dag-quality
+          prefixes: "e02"
+          title: "E02 — DAG quality gates"

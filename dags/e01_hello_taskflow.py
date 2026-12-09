@@ -3,6 +3,8 @@
 Learning goals: @dag/@task, return-value XComs, retries via default_args,
 tags for discoverability. Keep top-level code cheap (no I/O at import time).
 """
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 from datetime import datetime, timedelta, timezone
 
 from airlab.compat import dag, task
@@ -34,4 +36,4 @@ def e01_hello_taskflow():
     load(transform(extract()))
 
 
-e01_hello_taskflow()
+dag_e01_hello_taskflow = e01_hello_taskflow()

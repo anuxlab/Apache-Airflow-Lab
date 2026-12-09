@@ -16,7 +16,7 @@ runs:
     - uses: actions/cache@v4
       with:
         path: ~/.cache/pip
-        key: pip-af${{ inputs.airflow-version }}-py${{ inputs.python-version }}-${{ inputs.extras }}
+        key: pip-af${{ inputs.airflow-version }}-py${{ inputs.python-version }}-${{ hashFiles('.github/actions/setup-airflow/action.yml') }}-${{ inputs.extras != '' && 'extras' || 'core' }}
     - name: Install Airflow (constraints)
       shell: bash
       run: |
@@ -46,6 +46,8 @@ runs:
         AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=$CONN
         AIRFLOW__API_AUTH__JWT_SECRET=airlab-ci-only-not-a-secret
         AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS=True
+        AIRFLOW__CORE__DAG_DISCOVERY_SAFE_MODE=False
+        PYTHONUNBUFFERED=1
         AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL=5
         AIRFLOW__DAG_PROCESSOR__MIN_FILE_PROCESS_INTERVAL=5
         AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL=5
@@ -59,3 +61,6 @@ runs:
         set -a; source "$RUNNER_TEMP/airlab.env"; set +a
         if [ "${{ inputs.migrate }}" = "true" ]; then airflow db migrate; fi
         airflow version
+    - name: Diagnostics
+      shell: bash
+      run: python -m harness.diagnose || true

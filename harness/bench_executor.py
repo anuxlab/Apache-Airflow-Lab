@@ -1,8 +1,14 @@
-"""Scenario harness: start REAL Airflow services, trigger DAGs via CLI, observe, record.
+"""Scenario harness: start REAL Airflow services, trigger DAGs, observe via the metadata DB, record.
 
 Scenarios: parallel | chain | catchup | asset | resilience
-Works for Airflow 3.x (api-server + scheduler + dag-processor) and 2.x (scheduler).
-Best-effort on CLI JSON shapes; every raw observation is stored in the result JSON.
+Airflow 3.x: api-server + dag-processor + scheduler (+ celery workers). Airflow 2.x: scheduler.
+
+Debuggability features
+  * every line is timestamped + flushed; a heartbeat prints run/task state every 15s
+  * fails EARLY (default 150s) if a DAG never gets registered, printing which DAG ids ARE
+    registered, DB import errors and the dag-processor log tail (instead of a silent 10-min timeout)
+  * on any failure, service-log tails are printed in a collapsible ::group:: and stored in the result
+  * all service logs are kept under results/logs/<case>/ and uploaded as an artifact
 """
 from __future__ import annotations
 
@@ -16,70 +22,50 @@ import statistics
 import subprocess
 import sys
 import time
+import traceback
 import urllib.request
-from datetime import datetime
+from collections import Counter
 from pathlib import Path
 
 from airlab.bench import results_dir, write_result
-from airlab.compat import AIRFLOW_MAJOR
+from airlab.compat import AIRFLOW_MAJOR, AIRFLOW_VERSION
+from airlab.logutil import error, group, log, warn
+from harness import af_observe as obs
 
 TERMINAL = {"success", "failed"}
+DATA = Path(os.environ.get("AIRLAB_DATA_DIR", "/tmp/airlab-data"))
 
 
-# ---------- helpers ----------
-def extract_json(text: str):
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if line.lstrip()[:1] in "[{":
-            try:
-                return json.loads("\n".join(lines[i:]))
-            except json.JSONDecodeError:
-                continue
-    return None
+class DiscoveryError(RuntimeError):
+    pass
 
 
-def cli(args, check=True):
-    p = subprocess.run(["airflow", *args], capture_output=True, text=True)
-    if check and p.returncode != 0:
-        raise RuntimeError(f"airflow {' '.join(args)} rc={p.returncode}\n{p.stdout[-800:]}\n{p.stderr[-800:]}")
-    return p
-
-
-def cli_json(args):
-    return extract_json(cli([*args, "-o", "json"]).stdout) or []
-
-
-def retry(fn, timeout, every=3.0, what="operation"):
-    end, last = time.time() + timeout, None
-    while time.time() < end:
-        try:
-            return fn()
-        except Exception as e:  # noqa: BLE001
-            last = e
-            time.sleep(every)
-    raise TimeoutError(f"{what} timed out: {last}")
-
-
-def ts(s):
-    if not s:
-        return None
-    return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-
-
-def state_of(d):
-    return str(d.get("state", "")).split(".")[-1].lower()
-
-
+# ---------------- process stack ----------------
 class Stack:
     def __init__(self, logdir: Path):
-        self.procs, self.logdir = [], logdir
+        self.procs: list[tuple[str, subprocess.Popen]] = []
+        self.logdir = logdir
         logdir.mkdir(parents=True, exist_ok=True)
 
     def start(self, name, cmd):
         f = open(self.logdir / f"{name}.log", "w")
         p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
         self.procs.append((name, p))
-        print(f"[stack] started {name} pid={p.pid}")
+        log(f"started {name} pid={p.pid}: {' '.join(cmd)}")
+
+    def check_alive(self):
+        for name, p in self.procs:
+            if p.poll() is not None:
+                raise RuntimeError(f"service {name} exited early rc={p.returncode}\n{self.tail(name, 30)}")
+
+    def tail(self, name, n=40):
+        path = self.logdir / f"{name}.log"
+        return "".join(path.read_text(errors="replace").splitlines(True)[-n:]) if path.exists() else ""
+
+    def dump_tails(self, n=40):
+        for name, _ in self.procs:
+            with group(f"service log tail: {name} (last {n} lines)"):
+                print(self.tail(name, n), flush=True)
 
     def stop(self):
         for _, p in self.procs:
@@ -95,12 +81,35 @@ class Stack:
                 pass
 
 
-def wait_api(timeout=120):
+def retry(fn, timeout, every=3.0, what="operation"):
+    end, last = time.time() + timeout, None
+    while time.time() < end:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(every)
+    raise TimeoutError(f"{what} timed out after {timeout}s: {str(last)[-600:]}")
+
+
+def cli(args, check=True):
+    p = subprocess.run(["airflow", *args], capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"airflow {' '.join(args)} rc={p.returncode}\n{p.stdout[-500:]}\n{p.stderr[-700:]}")
+    return p
+
+
+# ---------------- startup ----------------
+def wait_api(stack, timeout=120):
+    t0 = time.time()
+
     def ping():
+        stack.check_alive()
         for path in ("/api/v2/monitor/health", "/health"):
             try:
                 with urllib.request.urlopen(f"http://localhost:8080{path}", timeout=3) as r:
                     if r.status == 200:
+                        log(f"api-server healthy via {path} after {time.time() - t0:.0f}s")
                         return True
             except Exception:  # noqa: BLE001
                 pass
@@ -108,7 +117,19 @@ def wait_api(timeout=120):
     retry(ping, timeout, 2, "api-server health")
 
 
-def start_stack(a, stack: Stack):
+def wait_workers(stack, n, timeout=90):
+    end = time.time() + timeout
+    while time.time() < end:
+        stack.check_alive()
+        ready = sum(1 for i in range(n) if " ready" in stack.tail(f"worker{i}", 200).lower())
+        if ready >= n:
+            log(f"{n} celery worker(s) ready")
+            return
+        time.sleep(3)
+    warn(f"only some celery workers reported ready within {timeout}s; continuing")
+
+
+def start_stack(a, stack):
     if AIRFLOW_MAJOR >= 3:
         stack.start("api-server", ["airflow", "api-server", "--port", "8080"])
         stack.start("dag-processor", ["airflow", "dag-processor"])
@@ -118,46 +139,83 @@ def start_stack(a, stack: Stack):
             stack.start(f"worker{i}", ["airflow", "celery", "worker", "--concurrency",
                                        str(a.celery_concurrency), "-H", f"w{i}@%h"])
     if AIRFLOW_MAJOR >= 3:
-        wait_api()
+        wait_api(stack)
+    if a.celery_workers and "Celery" in os.environ.get("AIRFLOW__CORE__EXECUTOR", ""):
+        wait_workers(stack, a.celery_workers)
 
 
-def trigger(dag_id, timeout):
+# ---------------- DAG registration / triggering ----------------
+def wait_registered(stack, dag_ids, timeout):
+    t0, last = time.time(), 0.0
+    while time.time() - t0 < timeout:
+        stack.check_alive()
+        try:
+            reg = obs.registered_dag_ids()
+        except Exception as e:  # noqa: BLE001
+            reg = []
+            log(f"DB query failed: {e}", "WARN")
+        missing = [d for d in dag_ids if d not in reg]
+        if not missing:
+            log(f"DAGs registered after {time.time() - t0:.0f}s: {dag_ids}")
+            return
+        if time.time() - last > 15:
+            last = time.time()
+            log(f"waiting for DAG(s) {missing} to be registered; registered now: {reg}")
+        time.sleep(3)
+    raise DiscoveryError(
+        f"DAG(s) {dag_ids} not registered after {timeout}s.\n"
+        f"registered: {obs.registered_dag_ids()}\nimport errors: {json.dumps(obs.import_errors())[:1200]}\n"
+        f"dag-processor tail:\n{stack.tail('dag-processor', 25)}\n"
+        f"hint: check AIRFLOW__CORE__DAG_DISCOVERY_SAFE_MODE=False and that the file defines a DAG object")
+
+
+def trigger(dag_id, timeout=120):
     retry(lambda: cli(["dags", "unpause", dag_id]), timeout, 3, f"unpause {dag_id}")
-    run_id = f"airlab_{int(time.time()*1000)}"
+    run_id = f"airlab_{int(time.time() * 1000)}"
     retry(lambda: cli(["dags", "trigger", dag_id, "--run-id", run_id]), timeout, 3, f"trigger {dag_id}")
+    log(f"triggered {dag_id} run_id={run_id}")
     return run_id
 
 
-def get_runs(dag_id):
+def safe_runs(dag_id):
     try:
-        return cli_json(["dags", "list-runs", "-d", dag_id])
-    except Exception:  # noqa: BLE001
-        return []
+        return obs.runs(dag_id)
+    except Exception as e:  # noqa: BLE001
+        log(f"DB runs() failed ({type(e).__name__}: {e}); using CLI fallback", "WARN")
+        return obs.cli_runs(dag_id)
 
 
-def wait_run(dag_id, run_id, timeout):
-    end = time.time() + timeout
-    while time.time() < end:
-        for r in get_runs(dag_id):
-            if (run_id is None or r.get("run_id") == run_id) and state_of(r) in TERMINAL:
+def wait_run(stack, dag_id, run_id, timeout):
+    t0, last = time.time(), 0.0
+    while time.time() - t0 < timeout:
+        stack.check_alive()
+        rs = [r for r in safe_runs(dag_id) if run_id is None or r["run_id"] == run_id]
+        if time.time() - last > 15:
+            last = time.time()
+            detail = ""
+            if rs and run_id:
+                try:
+                    detail = f" tasks={dict(Counter(t['state'] or 'none' for t in obs.tasks(dag_id, run_id)))}"
+                except Exception:  # noqa: BLE001
+                    pass
+            log(f"heartbeat {dag_id}: runs={[(r['run_id'][-6:], r['state']) for r in rs]}{detail}")
+        for r in rs:
+            if r["state"] in TERMINAL:
+                log(f"{dag_id} run {r['run_id']} finished: {r['state']} after {time.time() - t0:.0f}s")
                 return r
         time.sleep(2)
-    raise TimeoutError(f"run of {dag_id} did not finish in {timeout}s")
+    raise TimeoutError(f"run of {dag_id} did not finish within {timeout}s")
 
 
-def task_rows(dag_id, run_id):
-    try:
-        return cli_json(["tasks", "states-for-dag-run", dag_id, run_id])
-    except Exception:  # noqa: BLE001
-        return []
+def spans(rows):
+    return [(obs.to_dt(r["start_date"]), obs.to_dt(r["end_date"])) for r in rows
+            if r.get("start_date") and r.get("end_date")]
 
 
 def peak_concurrency(rows):
     ev = []
-    for r in rows:
-        s, e = ts(r.get("start_date")), ts(r.get("end_date"))
-        if s and e:
-            ev += [(s, 1), (e, -1)]
+    for s, e in spans(rows):
+        ev += [(s, 1), (e, -1)]
     cur = peak = 0
     for _, d in sorted(ev, key=lambda x: (x[0], x[1])):
         cur += d
@@ -165,41 +223,39 @@ def peak_concurrency(rows):
     return peak
 
 
-def durations(rows):
-    out = []
-    for r in rows:
-        s, e = ts(r.get("start_date")), ts(r.get("end_date"))
-        if s and e:
-            out.append((s, e))
-    return out
+def secs(a, b):
+    a, b = obs.to_dt(a), obs.to_dt(b)
+    return (b - a).total_seconds() if a and b else 0.0
 
 
-# ---------- scenarios ----------
-def sc_parallel(a):
+# ---------------- scenarios ----------------
+def sc_parallel(a, stack):
+    wait_registered(stack, [a.dag_id], a.discover_timeout)
     t0 = time.perf_counter()
-    run_id = trigger(a.dag_id, a.timeout)
-    run = wait_run(a.dag_id, run_id, a.timeout)
+    run_id = trigger(a.dag_id)
+    run = wait_run(stack, a.dag_id, run_id, a.timeout)
     wall = time.perf_counter() - t0
-    rows = task_rows(a.dag_id, run_id)
-    spans = durations(rows)
-    dr = (ts(run.get("end_date")) - ts(run.get("start_date"))).total_seconds() if run.get("end_date") and run.get("start_date") else wall
+    rows = obs.tasks(a.dag_id, run_id)
+    dr = secs(run["start_date"], run["end_date"]) or wall
     ideal = math.ceil(a.tasks / a.parallelism) * a.sleep
-    m = {"run_state": state_of(run), "wall_seconds": wall, "dagrun_seconds": dr, "ideal_seconds": ideal,
+    sp = spans(rows)
+    m = {"run_state": run["state"], "wall_seconds": wall, "dagrun_seconds": dr, "ideal_seconds": ideal,
          "efficiency": ideal / dr if dr else 0, "peak_concurrency": peak_concurrency(rows),
-         "tasks_success": sum(1 for r in rows if state_of(r) == "success"), "tasks_total": a.tasks}
-    if spans:
-        m["overhead_per_task_seconds"] = statistics.mean((e - s).total_seconds() for s, e in spans) - a.sleep
-    ok = m["run_state"] == "success" and m["tasks_success"] == a.tasks
-    return ok, m
+         "tasks_success": sum(1 for r in rows if r["state"] == "success"), "tasks_total": a.tasks,
+         "task_states": dict(Counter(r["state"] for r in rows))}
+    if sp:
+        m["overhead_per_task_seconds"] = statistics.mean((e - s).total_seconds() for s, e in sp) - a.sleep
+    return m["run_state"] == "success" and m["tasks_success"] == a.tasks, m
 
 
-def sc_chain(a):
-    run_id = trigger(a.dag_id, a.timeout)
-    run = wait_run(a.dag_id, run_id, a.timeout)
-    rows = sorted(durations(task_rows(a.dag_id, run_id)))
-    gaps = [max(0.0, (rows[i + 1][0] - rows[i][1]).total_seconds()) for i in range(len(rows) - 1)]
-    dr = (ts(run["end_date"]) - ts(run["start_date"])).total_seconds() if run.get("end_date") else 0
-    m = {"run_state": state_of(run), "dagrun_seconds": dr, "hops": a.tasks,
+def sc_chain(a, stack):
+    wait_registered(stack, [a.dag_id], a.discover_timeout)
+    run_id = trigger(a.dag_id)
+    run = wait_run(stack, a.dag_id, run_id, a.timeout)
+    sp = sorted(spans(obs.tasks(a.dag_id, run_id)))
+    gaps = [max(0.0, (sp[i + 1][0] - sp[i][1]).total_seconds()) for i in range(len(sp) - 1)]
+    dr = secs(run["start_date"], run["end_date"])
+    m = {"run_state": run["state"], "dagrun_seconds": dr, "hops": a.tasks,
          "seconds_per_hop": dr / a.tasks if a.tasks else 0}
     if gaps:
         m.update(mean_gap_seconds=statistics.mean(gaps), median_gap_seconds=statistics.median(gaps),
@@ -207,50 +263,60 @@ def sc_chain(a):
     return m["run_state"] == "success", m
 
 
-def sc_asset(a):
+def sc_asset(a, stack):
+    wait_registered(stack, ["e07_asset_producer", "e07_asset_consumer"], a.discover_timeout)
+    retry(lambda: cli(["dags", "unpause", "e07_asset_consumer"]), 120, 3, "unpause consumer")
     t0 = time.perf_counter()
-    retry(lambda: cli(["dags", "unpause", "e07_asset_consumer"]), a.timeout, 3, "unpause consumer")
-    run_id = trigger("e07_asset_producer", a.timeout)
-    wait_run("e07_asset_producer", run_id, a.timeout)
+    run_id = trigger("e07_asset_producer")
+    wait_run(stack, "e07_asset_producer", run_id, a.timeout)
     t_prod = time.perf_counter() - t0
-    run = wait_run("e07_asset_consumer", None, a.timeout)
+    run = wait_run(stack, "e07_asset_consumer", None, a.timeout)
     m = {"producer_seconds": t_prod, "producer_to_consumer_seconds": time.perf_counter() - t0,
-         "consumer_state": state_of(run), "consumer_run_type": str(run.get("run_type", "?")),
-         "runs_observed": len(get_runs("e07_asset_consumer"))}
+         "consumer_state": run["state"], "consumer_run_type": run["run_type"],
+         "runs_observed": len(safe_runs("e07_asset_consumer"))}
     return m["consumer_state"] == "success", m
 
 
-def sc_catchup(a):
+def sc_catchup(a, stack):
     dag_id = "e07_catchup_demo"
-    retry(lambda: cli(["dags", "unpause", dag_id]), a.timeout, 3, "unpause")
-    end, last_n, stable_since = time.time() + a.timeout, -1, time.time()
-    while time.time() < end:
-        runs = get_runs(dag_id)
-        done = all(state_of(r) in TERMINAL for r in runs) and runs
-        if len(runs) != last_n:
-            last_n, stable_since = len(runs), time.time()
-        if done and time.time() - stable_since > 20:
+    wait_registered(stack, [dag_id], a.discover_timeout)
+    retry(lambda: cli(["dags", "unpause", dag_id]), 120, 3, "unpause")
+    t0, last_n, stable_since, last = time.time(), -1, time.time(), 0.0
+    while time.time() - t0 < a.timeout:
+        stack.check_alive()
+        rs = safe_runs(dag_id)
+        if len(rs) != last_n:
+            last_n, stable_since = len(rs), time.time()
+        if time.time() - last > 15:
+            last = time.time()
+            log(f"heartbeat catchup: runs={len(rs)} states={dict(Counter(r['state'] for r in rs))}")
+        if rs and all(r["state"] in TERMINAL for r in rs) and time.time() - stable_since > 20:
             break
         time.sleep(3)
-    runs = get_runs(dag_id)
-    logical = sorted(str(r.get("logical_date") or r.get("execution_date")) for r in runs)
-    log = Path(os.environ.get("AIRLAB_DATA_DIR", "/tmp/airlab-data")) / "e07_catchup.log"
-    stamped = sorted(set(log.read_text().split())) if log.exists() else []
-    ok = bool(runs) and all(state_of(r) == "success" for r in runs) and len(stamped) == len(runs)
-    return ok, {"runs_observed": len(runs), "runs_success": sum(state_of(r) == "success" for r in runs),
-                "distinct_ds_stamped": len(stamped), "logical_dates": logical, "ds_stamped": stamped}
+    rs = safe_runs(dag_id)
+    logical = sorted(str(r["logical_date"]) for r in rs)
+    f = DATA / "e07_catchup.log"
+    stamped = sorted(set(f.read_text().split())) if f.exists() else []
+    ok = bool(rs) and all(r["state"] == "success" for r in rs) and len(stamped) == len(rs)
+    return ok, {"runs_observed": len(rs), "runs_success": sum(r["state"] == "success" for r in rs),
+                "distinct_ds_stamped": len(stamped), "logical_dates": logical, "ds_stamped": stamped,
+                "run_types": dict(Counter(r["run_type"] for r in rs))}
 
 
-def sc_resilience(a):
-    run_id = trigger(a.dag_id, a.timeout)
-    run = wait_run(a.dag_id, run_id, a.timeout)
-    states = {r.get("task_id"): state_of(r) for r in task_rows(a.dag_id, run_id)}
+def sc_resilience(a, stack):
+    wait_registered(stack, [a.dag_id], a.discover_timeout)
+    for n in ("e08_attempts.log", "e08_callback.log"):
+        (DATA / n).unlink(missing_ok=True)
+    run_id = trigger(a.dag_id)
+    run = wait_run(stack, a.dag_id, run_id, a.timeout)
+    time.sleep(3)  # let callbacks finish
+    states = {r["task_id"]: r["state"] for r in obs.tasks(a.dag_id, run_id)}
     expected = dict(x.split("=") for x in a.expect)
     mism = {k: (v, states.get(k)) for k, v in expected.items() if states.get(k) != v}
-    data = Path(os.environ.get("AIRLAB_DATA_DIR", "/tmp/airlab-data"))
-    attempts = (data / "e08_attempts.log").read_text().split() if (data / "e08_attempts.log").exists() else []
-    cb = (data / "e08_callback.log").exists()
-    m = {"run_state": state_of(run), "task_states": states, "mismatches": mism,
+    att = DATA / "e08_attempts.log"
+    attempts = att.read_text().split() if att.exists() else []
+    cb = (DATA / "e08_callback.log").exists()
+    m = {"run_state": run["state"], "task_states": states, "mismatches": mism,
          "flaky_attempts": len(attempts), "failure_callback_fired": cb}
     return (not mism) and len(attempts) == 3 and cb, m
 
@@ -268,32 +334,48 @@ def main() -> int:
     ap.add_argument("--tasks", type=int, default=16)
     ap.add_argument("--sleep", type=float, default=5)
     ap.add_argument("--parallelism", type=int, default=16)
-    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--timeout", type=int, default=600, help="max seconds to wait for a DagRun")
+    ap.add_argument("--discover-timeout", type=int, default=150, help="max seconds for a DAG to be registered")
     ap.add_argument("--celery-workers", type=int, default=1)
     ap.add_argument("--celery-concurrency", type=int, default=4)
     ap.add_argument("--expect", action="append", default=[], help="task=state (resilience)")
     ap.add_argument("--param", action="append", default=[])
     a = ap.parse_args()
     params = dict(p.split("=", 1) for p in a.param)
+    log(f"scenario={a.scenario} case={a.case} airflow={AIRFLOW_VERSION} "
+        f"executor={os.environ.get('AIRFLOW__CORE__EXECUTOR')} db={os.environ.get('AIRFLOW__DATABASE__SQL_ALCHEMY_CONN', '')[:30]}…")
+    DATA.mkdir(parents=True, exist_ok=True)
     logdir = results_dir() / "logs" / a.case
     stack = Stack(logdir)
     status, metrics = "error", {}
     try:
         start_stack(a, stack)
-        ok, metrics = SCENARIOS[a.scenario](a)
+        ok, metrics = SCENARIOS[a.scenario](a, stack)
         status = "ok" if ok else "fail"
+    except DiscoveryError as e:
+        status, metrics = "error", {"error": str(e)[:3000]}
     except TimeoutError as e:
-        status, metrics = "timeout", {"error": str(e)}
-    except Exception as e:  # noqa: BLE001
-        status, metrics = "error", {"error": str(e)[:1500]}
+        status, metrics = "timeout", {"error": str(e)[:1500]}
+    except Exception:  # noqa: BLE001
+        status, metrics = "error", {"error": traceback.format_exc()[-2500:]}
     finally:
+        if status != "ok":
+            error(f"{a.case}: {status} — {metrics.get('error', metrics)}".replace("\n", " | ")[:900])
+            stack.dump_tails(40)
+            metrics.setdefault("diagnostics", {})
+            try:
+                metrics["diagnostics"] = {"registered_dags": obs.registered_dag_ids(),
+                                          "import_errors": obs.import_errors()}
+            except Exception as e:  # noqa: BLE001
+                metrics["diagnostics"] = {"error": str(e)}
         stack.stop()
-        for d in (Path(os.environ.get("AIRFLOW_HOME", ".")) / "logs",):
-            if d.exists():
-                shutil.copytree(d, logdir / "airflow-task-logs", dirs_exist_ok=True)
-    write_result(a.experiment, a.case, status, metrics, {**params, "scenario": a.scenario,
-                 "parallelism": a.parallelism, "tasks": a.tasks, "sleep": a.sleep})
-    print(json.dumps(metrics, indent=2, default=str)[:3000])
+        task_logs = Path(os.environ.get("AIRFLOW_HOME", ".")) / "logs"
+        if task_logs.exists():
+            shutil.copytree(task_logs, logdir / "airflow-task-logs", dirs_exist_ok=True)
+    write_result(a.experiment, a.case, status, metrics,
+                 {**params, "scenario": a.scenario, "parallelism": a.parallelism, "tasks": a.tasks, "sleep": a.sleep})
+    with group(f"RESULT {a.case}: {status}"):
+        print(json.dumps(metrics, indent=2, default=str)[:4000], flush=True)
     return 0 if status == "ok" else 1
 
 

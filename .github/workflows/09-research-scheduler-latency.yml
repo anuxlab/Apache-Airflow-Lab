@@ -4,6 +4,7 @@ on:
     inputs:
       airflow_version: {description: "Airflow version", default: "3.4.0"}
       hops: {description: "Chain length K", default: "20"}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   latency:
@@ -28,13 +29,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-airflow
-        with: {airflow-version: "${{ inputs.airflow_version }}", extras: postgres, db-backend: postgres}
-      - run: |
+        with:
+          airflow-version: "${{ inputs.airflow_version }}"
+          extras: postgres
+          db-backend: postgres
+      - name: Run chain scenario
+        run: |
           python -m harness.bench_executor chain --experiment e10_latency --case "${{ matrix.executor }}-idle${{ matrix.idle_sleep }}" \
-            --dag-id e10_chain_latency --tasks ${{ inputs.hops }} --param idle_sleep=${{ matrix.idle_sleep }}
-      - name: Draft report
+            --dag-id e10_chain_latency --tasks ${{ inputs.hops }} --timeout 400 --param idle_sleep=${{ matrix.idle_sleep }}
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E10 · idle ${{ matrix.idle_sleep }}s" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e10-${{ matrix.executor }}-idle${{ matrix.idle_sleep }}", path: results/}
+        with:
+          name: "results-e10-${{ matrix.executor }}-idle${{ matrix.idle_sleep }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [latency]
+    if: ${{ needs.latency.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e10-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 09-research-scheduler-latency
+          prefixes: "e10"
+          title: "E10 — Scheduler tuning vs latency"

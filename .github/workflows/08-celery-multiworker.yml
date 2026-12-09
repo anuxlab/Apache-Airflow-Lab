@@ -5,6 +5,7 @@ on:
       airflow_version: {description: "Airflow version", default: "3.4.0"}
       tasks: {description: "Number of sleep tasks", default: "48"}
       sleep_seconds: {description: "Seconds each task sleeps", default: "5"}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   celery:
@@ -41,7 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-airflow
-        with: {airflow-version: "${{ inputs.airflow_version }}", extras: "postgres,celery", db-backend: postgres}
+        with:
+          airflow-version: "${{ inputs.airflow_version }}"
+          extras: "postgres,celery"
+          db-backend: postgres
       - name: Run Celery scenario
         run: |
           SLOTS=$(( ${{ matrix.workers }} * ${{ matrix.conc }} ))
@@ -50,9 +54,32 @@ jobs:
             --dag-id e06_parallel_sleep --tasks ${{ inputs.tasks }} --sleep ${{ inputs.sleep_seconds }} \
             --parallelism $SLOTS --celery-workers ${{ matrix.workers }} --celery-concurrency ${{ matrix.conc }} \
             --param workers=${{ matrix.workers }} --param concurrency=${{ matrix.conc }}
-      - name: Draft report
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E09 · ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e09-${{ matrix.name }}", path: results/}
+        with:
+          name: "results-e09-${{ matrix.name }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [celery]
+    if: ${{ needs.celery.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e09-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 08-celery-multiworker
+          prefixes: "e09"
+          title: "E09 — CeleryExecutor topology"

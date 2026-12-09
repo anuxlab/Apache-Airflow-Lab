@@ -2,6 +2,8 @@
 Env: AIRLAB_PAR_TASKS, AIRLAB_PAR_SLEEP, AIRLAB_PAR_PARALLELISM.
 ideal_time = ceil(N / P) * sleep ; efficiency = ideal / observed.
 """
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 import os
 import time
 from datetime import datetime, timezone
@@ -25,4 +27,4 @@ def e06_parallel_sleep():
         task(task_id=f"sleep_{i:03d}")(_sleep)(S)
 
 
-e06_parallel_sleep()
+dag_e06_parallel_sleep = e06_parallel_sleep()

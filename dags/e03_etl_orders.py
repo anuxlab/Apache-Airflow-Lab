@@ -4,15 +4,15 @@ Principles: pass file PATHS through XCom (never big data), business logic in air
 non-retryable failures use AirflowFailException, load is a delete-write partition.
 Knobs (env): AIRLAB_ETL_ROWS, AIRLAB_ETL_DIRTY, AIRLAB_ETL_MAX_REJECT, AIRLAB_ETL_SEED.
 """
+# airflow dag file: this comment keeps the words 'airflow' and 'dag' in the file so
+# Airflow's safe-mode discovery does not skip it (we also disable safe mode in CI).
 import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from airflow.exceptions import AirflowFailException
-
 from airlab import etl
-from airlab.compat import current_ds, dag, task
+from airlab.compat import AirflowFailException, current_ds, dag, task
 
 DATA = Path(os.environ.get("AIRLAB_DATA_DIR", "/tmp/airlab-data"))
 
@@ -69,4 +69,4 @@ def e03_etl_orders():
     report(load(quality_gate(transform(extract()))))
 
 
-e03_etl_orders()
+dag_e03_etl_orders = e03_etl_orders()

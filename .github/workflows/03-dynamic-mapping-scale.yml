@@ -4,11 +4,12 @@ on:
     inputs:
       airflow_version: {description: "Airflow version", default: "3.4.0"}
       map_sizes: {description: "JSON list of N", default: '[10,100,500]'}
+      commit_results: {description: "Commit successful results to docs/results/", type: boolean, default: true}
 permissions: {contents: read}
 jobs:
   scale:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -19,15 +20,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-airflow
-        with: {airflow-version: "${{ inputs.airflow_version }}"}
+        with:
+          airflow-version: "${{ inputs.airflow_version }}"
       - name: Run DAG
         run: |
           python -m harness.time_cmd --experiment e04_mapping --case "${{ matrix.variant }}-n${{ matrix.n }}" \
-            --repeat 2 --baseline --timeout 1800 --param n=${{ matrix.n }} --param variant=${{ matrix.variant }} \
+            --repeat ${{ matrix.n >= 500 && 1 || 2 }} --baseline --timeout 1500 --param n=${{ matrix.n }} --param variant=${{ matrix.variant }} \
             -- python -m harness.run_dag_test --dag-id e04_${{ matrix.variant }}
-      - name: Draft report
+      - name: Debug dump (failure only)
+        if: failure()
+        run: python -m harness.dump_logs
+      - name: Draft report (job summary)
         if: always()
         run: python -m harness.aggregate results --title "E04 · ${{ matrix.variant }} N=${{ matrix.n }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-e04-${{ matrix.variant }}-n${{ matrix.n }}", path: results/}
+        with:
+          name: "results-e04-${{ matrix.variant }}-n${{ matrix.n }}"
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    # commit-back runs ONLY when the whole experiment succeeded (and the box is ticked)
+    needs: [scale]
+    if: ${{ needs.scale.result == 'success' && inputs.commit_results }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-e04-*", path: collected, merge-multiple: true}
+      - uses: ./.github/actions/publish-results
+        with:
+          name: 03-dynamic-mapping-scale
+          prefixes: "e04"
+          title: "E04 — Dynamic mapping vs static loop"
