@@ -1,10 +1,10 @@
 # Apache Airflow Lab
 
-**A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning**
+**A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning — executed entirely on free GitHub Actions runners.**
 
-> **Purpose.** This repository was built as an open learning resource. It answers concrete engineering questions about workflow orchestration with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
+> **Purpose.** An open, evidence-based **knowledge base and experiment suite for Apache Airflow**: concepts from first principles to advanced scaling and tuning, ten reproducible experiments that test those concepts on free CI infrastructure, and sourced industry case studies. It answers concrete engineering questions with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
 >
-> 📚 **Full documentation:** the project wiki — [Home](../../wiki) · [Results Overview](../../wiki/Results-Overview) · [Design Principles](../../wiki/Design-Principles)
+> 📚 **Full documentation (wiki):** [Home](https://github.com/anuxlab/Apache-Airflow-Lab/wiki) · [Architecture](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Airflow-Architecture) · [Results Overview](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Results-Overview) · [Industry Adoption](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Industry-Adoption-and-Case-Studies) · [Airflow vs Alternatives](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/When-to-Choose-Airflow-and-Alternatives) · [Numericals Workbook](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Numericals-Workbook)
 
 ---
 
@@ -346,9 +346,16 @@ The second run produced valid results for all ten workflows. Details: wiki → *
 
 ---
 
-## 11. Skills demonstrated
+## 11. Knowledge map (wiki)
 
-Orchestration design (DAGs, TaskFlow, mapping, assets, trigger rules) · data-pipeline correctness (idempotency, quality gates, backfills) · performance engineering (benchmark design, efficiency models, least-squares fits, hypothesis testing) · CI/CD (matrix strategies, composite actions, service containers, artifacts, success-gated publishing) · observability and incident analysis (structured diagnostics, post-mortem of the first run) · scientific communication (explicit assumptions, refuted hypotheses, threats to validity).
+| Part | Topics |
+|---|---|
+| **I · Foundations** | orchestration fundamentals · DAG theory (critical path, parallelism bound) · Airflow 3 architecture · tasks, operators, XCom, task states · scheduling, logical dates, catch-up, assets · trigger rules, branching, dynamic mapping · executors, pools and concurrency limits · metadata database and retention · sensors and deferrable operators · connections, secrets, security · deployment models · performance and capacity theory · design patterns, testing, observability |
+| **II · Experiments** | goals and hypotheses · design and setup · results for E00–E10 · threats to validity · post-mortem of the first run |
+| **III · Industry practice** | reported scale at Uber, Shopify, Lyft, Adyen, Bosch, Pinterest and others · survey statistics · Airflow vs open-source and proprietary alternatives (feature tables, decision guide) |
+| **IV · Reference** | 12 worked numericals with solutions · research directions · reproduction guide · glossary · references |
+
+Every wiki chapter ends with graded questions and answers (basic → advanced), many with worked numerical solutions.
 
 ---
 
