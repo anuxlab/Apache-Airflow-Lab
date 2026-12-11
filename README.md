@@ -1,8 +1,8 @@
 # Apache Airflow Lab
 
-**A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning — executed entirely on free GitHub Actions runners.**
+**A reproducible, benchmark-driven engineering study of Apache Airflow — from a first DAG to executor topology and scheduler tuning**
 
-> **Purpose.** An open, evidence-based **knowledge base and experiment suite for Apache Airflow**: concepts from first principles to advanced scaling and tuning, ten reproducible experiments that test those concepts on free CI infrastructure, and sourced industry case studies. It answers concrete engineering questions with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
+> **Purpose.** An open, evidence-based **knowledge base and experiment suite for Apache Airflow**: concepts from first principles to advanced scaling and tuning, ten reproducible experiments that test those concepts on the CI infrastructure, and sourced industry case studies. It answers concrete engineering questions with *measured evidence* rather than opinion, and documents what went wrong along the way. It is written for learners (first DAG), practitioners (production trade-offs) and researchers (hypotheses, threats to validity, open questions).
 >
 > 📚 **Full documentation (wiki):** [Home](https://github.com/anuxlab/Apache-Airflow-Lab/wiki) · [Architecture](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Airflow-Architecture) · [Results Overview](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Results-Overview) · [Industry Adoption](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Industry-Adoption-and-Case-Studies) · [Airflow vs Alternatives](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/When-to-Choose-Airflow-and-Alternatives) · [Numericals Workbook](https://github.com/anuxlab/Apache-Airflow-Lab/wiki/Numericals-Workbook)
 
